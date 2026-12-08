@@ -70,9 +70,12 @@ def _rollout_table_policy(params: ShopParams, policy: TablePolicy, days: int, se
             action = int(rng.choice(legal))
         else:
             action = int(rng.choice(n_actions, p=policy.probs[state]))
-        next_state, reward, _, _, _ = env.step(action)
+        next_state, reward, terminated, truncated, _ = env.step(action)
         total += float(reward)
-        state = int(next_state)
+        if terminated or truncated:
+            state, _ = env.reset()
+        else:
+            state = int(next_state)
     return total / days
 
 
@@ -111,12 +114,15 @@ def run_train(days: int, out_path: str | Path, resume_path: str | Path | None = 
     for _ in range(days):
         eps = compute_epsilon(days_trained, effective_half_life)
         action = epsilon_greedy(q, state, eps, mask, agent_rng)
-        next_state, reward, _, _, _ = env.step(action)
+        next_state, reward, terminated, truncated, _ = env.step(action)
         q_update(q, state, action, float(reward), int(next_state), effective_alpha, gamma, mask)
         visits[state, action] += 1.0
         total_reward += float(reward)
-        state = int(next_state)
         days_trained += 1
+        if terminated or truncated:
+            state, _ = env.reset()
+        else:
+            state = int(next_state)
 
     final_epsilon = compute_epsilon(days_trained, effective_half_life)
     out_file = Path(out_path)
