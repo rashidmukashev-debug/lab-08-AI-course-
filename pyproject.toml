@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shoplearn"
+version = "0.1.0"
+description = "Persistent tabular Q-learning and policy evaluation for inventory control."
+requires-python = ">=3.12"
+dependencies = [
+    "numpy==2.1.3",
+]
+
+[tool.setuptools.packages.find]
+include = ["shoplearn*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
