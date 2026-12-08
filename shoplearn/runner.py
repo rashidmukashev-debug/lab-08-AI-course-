@@ -10,6 +10,8 @@ from lab08_core import InventoryEnv, ShopParams, TablePolicy, greedy_policy, leg
 from shoplearn.checkpoint import TrainingState, load_checkpoint, save_checkpoint
 from shoplearn.learners import bellman_backup, epsilon_greedy, q_update
 
+DEFAULT_GAMMA = 0.95
+
 
 @dataclass
 class TrainSummary:
@@ -56,11 +58,11 @@ def compute_epsilon(days_trained: int, half_life: float) -> float:
 
 
 def _rollout_table_policy(params: ShopParams, policy: TablePolicy, days: int, seed: int, epsilon: float) -> float:
-    env = InventoryEnv(params, seed=seed)
+    env = InventoryEnv(params)
     rng = np.random.default_rng(seed + 10_000)
     mask = legal_mask(params)
     n_actions = mask.shape[1]
-    state = env.reset()
+    state, _ = env.reset(seed=seed)
     total = 0.0
     for _ in range(days):
         if epsilon > 0.0 and rng.random() < epsilon:
@@ -68,13 +70,13 @@ def _rollout_table_policy(params: ShopParams, policy: TablePolicy, days: int, se
             action = int(rng.choice(legal))
         else:
             action = int(rng.choice(n_actions, p=policy.probs[state]))
-        step = env.step(action)
-        total += step.reward
-        state = step.next_state
+        next_state, reward, _, _, _ = env.step(action)
+        total += float(reward)
+        state = int(next_state)
     return total / days
 
 
-def run_train(days: int, out_path: str | Path, resume_path: str | Path | None = None, fee: int | None = None, seed: int = 0, alpha: float = 0.1, half_life: float = 5000.0) -> TrainSummary:
+def run_train(days: int, out_path: str | Path, resume_path: str | Path | None = None, fee: int | None = None, seed: int = 0, alpha: float = 0.1, half_life: float = 5000.0, gamma: float = DEFAULT_GAMMA) -> TrainSummary:
     if resume_path is not None:
         ckpt = load_checkpoint(resume_path)
         effective_fee = ckpt.fee
@@ -83,7 +85,7 @@ def run_train(days: int, out_path: str | Path, resume_path: str | Path | None = 
         effective_half_life = ckpt.half_life
         params = ShopParams(order_fixed_cost=effective_fee)
         mask = legal_mask(params)
-        env = InventoryEnv(params, seed=effective_seed)
+        env = InventoryEnv(params)
         env.set_state(ckpt.env_state)
         agent_rng = np.random.default_rng(effective_seed)
         agent_rng.bit_generator.state = ckpt.agent_rng_state
@@ -98,22 +100,22 @@ def run_train(days: int, out_path: str | Path, resume_path: str | Path | None = 
         effective_half_life = half_life
         params = ShopParams(order_fixed_cost=effective_fee)
         mask = legal_mask(params)
-        env = InventoryEnv(params, seed=effective_seed)
+        env = InventoryEnv(params)
         agent_rng = np.random.default_rng(effective_seed)
         q = np.where(mask, 0.0, -np.inf)
         visits = np.zeros(mask.shape, dtype="<f8")
-        state = env.reset()
+        state, _ = env.reset(seed=effective_seed)
         days_trained = 0
 
     total_reward = 0.0
     for _ in range(days):
         eps = compute_epsilon(days_trained, effective_half_life)
         action = epsilon_greedy(q, state, eps, mask, agent_rng)
-        step = env.step(action)
-        q_update(q, state, action, step.reward, step.next_state, effective_alpha, params.gamma, mask)
+        next_state, reward, _, _, _ = env.step(action)
+        q_update(q, state, action, float(reward), int(next_state), effective_alpha, gamma, mask)
         visits[state, action] += 1.0
-        total_reward += step.reward
-        state = step.next_state
+        total_reward += float(reward)
+        state = int(next_state)
         days_trained += 1
 
     final_epsilon = compute_epsilon(days_trained, effective_half_life)
@@ -123,22 +125,22 @@ def run_train(days: int, out_path: str | Path, resume_path: str | Path | None = 
     return TrainSummary(days_trained=days_trained, epsilon=final_epsilon, mean_reward=total_reward / days, total_reward=total_reward, unvisited_legal_pairs=int(np.sum(legal_visits == 0)), total_legal_pairs=int(np.sum(mask)), out_path=out_file)
 
 
-def run_evaluate(checkpoint_path: str | Path, days: int, seed: int = 0, epsilon: float = 0.0) -> EvalSummary:
+def run_evaluate(checkpoint_path: str | Path, days: int, seed: int = 0, epsilon: float = 0.0, gamma: float = DEFAULT_GAMMA) -> EvalSummary:
     ckpt = load_checkpoint(checkpoint_path)
     params = ShopParams(order_fixed_cost=ckpt.fee)
     mask = legal_mask(params)
-    opt_res = run_value_iteration(params, params.gamma, bellman_backup)
+    opt_res = run_value_iteration(params, gamma, bellman_backup)
     learned_policy = greedy_policy(ckpt.q, mask)
     learned_mean = _rollout_table_policy(params, learned_policy, days, seed, epsilon)
     optimal_mean = _rollout_table_policy(params, opt_res.policy, days, seed, epsilon)
     return EvalSummary(days=days, seed=seed, epsilon=epsilon, fee=ckpt.fee, days_trained=ckpt.days_trained, learned_mean=learned_mean, optimal_mean=optimal_mean, gap=optimal_mean - learned_mean)
 
 
-def run_compare(checkpoint_path: str | Path, days: int, seed: int = 0, epsilon: float = 0.0) -> CompareSummary:
+def run_compare(checkpoint_path: str | Path, days: int, seed: int = 0, epsilon: float = 0.0, gamma: float = DEFAULT_GAMMA) -> CompareSummary:
     ckpt = load_checkpoint(checkpoint_path)
     params = ShopParams(order_fixed_cost=ckpt.fee)
     mask = legal_mask(params)
-    opt_res = run_value_iteration(params, params.gamma, bellman_backup)
+    opt_res = run_value_iteration(params, gamma, bellman_backup)
     learned_policy = greedy_policy(ckpt.q, mask)
     heuristic_policy = order_up_to_policy(params, level=8)
     learned_mean = _rollout_table_policy(params, learned_policy, days, seed, epsilon)
