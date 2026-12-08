@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lab08_core import InventoryEnv, ShopParams, exact_optimal_policy, legal_mask, make_tabular_mdp
+from lab08_core import InventoryEnv, ShopParams, TablePolicy, greedy_policy, legal_mask, order_up_to_policy, run_value_iteration
 from shoplearn.checkpoint import TrainingState, load_checkpoint, save_checkpoint
 from shoplearn.learners import bellman_backup, epsilon_greedy, q_update
 
@@ -55,19 +55,11 @@ def compute_epsilon(days_trained: int, half_life: float) -> float:
     return float(2.0 ** (-days_trained / half_life))
 
 
-def _heuristic_action(state: int, mask: np.ndarray) -> int:
-    # Order-up-to (s, S) heuristic: reorder up to 8 units when stock falls to <= 3
-    target = 8 if state <= 3 else 0
-    if mask[state, target]:
-        return target
-    legal = np.flatnonzero(mask[state])
-    return int(legal[0])
-
-
-def _rollout_fixed_policy(params: ShopParams, policy: np.ndarray, days: int, seed: int, epsilon: float) -> float:
+def _rollout_table_policy(params: ShopParams, policy: TablePolicy, days: int, seed: int, epsilon: float) -> float:
     env = InventoryEnv(params, seed=seed)
     rng = np.random.default_rng(seed + 10_000)
     mask = legal_mask(params)
+    n_actions = mask.shape[1]
     state = env.reset()
     total = 0.0
     for _ in range(days):
@@ -75,7 +67,7 @@ def _rollout_fixed_policy(params: ShopParams, policy: np.ndarray, days: int, see
             legal = np.flatnonzero(mask[state])
             action = int(rng.choice(legal))
         else:
-            action = int(policy[state])
+            action = int(rng.choice(n_actions, p=policy.probs[state]))
         step = env.step(action)
         total += step.reward
         state = step.next_state
@@ -131,23 +123,14 @@ def run_train(days: int, out_path: str | Path, resume_path: str | Path | None = 
     return TrainSummary(days_trained=days_trained, epsilon=final_epsilon, mean_reward=total_reward / days, total_reward=total_reward, unvisited_legal_pairs=int(np.sum(legal_visits == 0)), total_legal_pairs=int(np.sum(mask)), out_path=out_file)
 
 
-def _greedy_policy_from_q(q: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    policy = np.zeros(q.shape[0], dtype="<i8")
-    for s in range(q.shape[0]):
-        legal = np.flatnonzero(mask[s])
-        policy[s] = int(legal[int(np.argmax(q[s, legal]))])
-    return policy
-
-
 def run_evaluate(checkpoint_path: str | Path, days: int, seed: int = 0, epsilon: float = 0.0) -> EvalSummary:
     ckpt = load_checkpoint(checkpoint_path)
     params = ShopParams(order_fixed_cost=ckpt.fee)
     mask = legal_mask(params)
-    p_next, reward, _ = make_tabular_mdp(params)
-    opt_policy, _ = exact_optimal_policy(p_next, reward, mask, params.gamma, bellman_backup)
-    learned_policy = _greedy_policy_from_q(ckpt.q, mask)
-    learned_mean = _rollout_fixed_policy(params, learned_policy, days, seed, epsilon)
-    optimal_mean = _rollout_fixed_policy(params, opt_policy, days, seed, epsilon)
+    opt_res = run_value_iteration(params, params.gamma, bellman_backup)
+    learned_policy = greedy_policy(ckpt.q, mask)
+    learned_mean = _rollout_table_policy(params, learned_policy, days, seed, epsilon)
+    optimal_mean = _rollout_table_policy(params, opt_res.policy, days, seed, epsilon)
     return EvalSummary(days=days, seed=seed, epsilon=epsilon, fee=ckpt.fee, days_trained=ckpt.days_trained, learned_mean=learned_mean, optimal_mean=optimal_mean, gap=optimal_mean - learned_mean)
 
 
@@ -155,11 +138,10 @@ def run_compare(checkpoint_path: str | Path, days: int, seed: int = 0, epsilon: 
     ckpt = load_checkpoint(checkpoint_path)
     params = ShopParams(order_fixed_cost=ckpt.fee)
     mask = legal_mask(params)
-    p_next, reward, _ = make_tabular_mdp(params)
-    opt_policy, _ = exact_optimal_policy(p_next, reward, mask, params.gamma, bellman_backup)
-    learned_policy = _greedy_policy_from_q(ckpt.q, mask)
-    heuristic_policy = np.array([_heuristic_action(s, mask) for s in range(mask.shape[0])], dtype="<i8")
-    learned_mean = _rollout_fixed_policy(params, learned_policy, days, seed, epsilon)
-    optimal_mean = _rollout_fixed_policy(params, opt_policy, days, seed, epsilon)
-    heuristic_mean = _rollout_fixed_policy(params, heuristic_policy, days, seed, epsilon)
-    return CompareSummary(days=days, seed=seed, epsilon=epsilon, fee=ckpt.fee, days_trained=ckpt.days_trained, learned_mean=learned_mean, optimal_mean=optimal_mean, heuristic_mean=heuristic_mean, gap_to_optimal=optimal_mean - learned_mean, gain_over_heuristic=learned_mean - heuristic_mean, heuristic_name="(s=3, S=8) order-up-to")
+    opt_res = run_value_iteration(params, params.gamma, bellman_backup)
+    learned_policy = greedy_policy(ckpt.q, mask)
+    heuristic_policy = order_up_to_policy(params, level=8)
+    learned_mean = _rollout_table_policy(params, learned_policy, days, seed, epsilon)
+    optimal_mean = _rollout_table_policy(params, opt_res.policy, days, seed, epsilon)
+    heuristic_mean = _rollout_table_policy(params, heuristic_policy, days, seed, epsilon)
+    return CompareSummary(days=days, seed=seed, epsilon=epsilon, fee=ckpt.fee, days_trained=ckpt.days_trained, learned_mean=learned_mean, optimal_mean=optimal_mean, heuristic_mean=heuristic_mean, gap_to_optimal=optimal_mean - learned_mean, gain_over_heuristic=learned_mean - heuristic_mean, heuristic_name="order-up-to-8")
