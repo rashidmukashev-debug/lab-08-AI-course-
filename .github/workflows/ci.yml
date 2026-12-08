@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -r requirements.txt
+      - run: pytest -v
+      - run: python -m shoplearn train --days 1000 --out /tmp/ci_ckpt.json
+      - run: python -m shoplearn evaluate --checkpoint /tmp/ci_ckpt.json --days 200
+      - run: python -m shoplearn compare --checkpoint /tmp/ci_ckpt.json --days 200
