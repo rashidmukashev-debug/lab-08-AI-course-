@@ -1,25 +1,4 @@
-﻿# shoplearn — Persistent Tabular Q-Learning for Inventory Control
-
-`shoplearn` is a command-line reinforcement learning package for the single-product inventory control problem (`lab08_core.py`, discount factor $\gamma = 0.95$). It trains a tabular Q-learning agent, saves full deterministic checkpoints to JSON, resumes training across sessions bit-for-bit without replaying prior days, and evaluates learned policies against value iteration and an order-up-to sweep.
-
-## Installation
-
-Create and activate a virtual environment (Python 3.12+), then install pinned dependencies from the repository root:
-
-```bash
-python -m venv .venv
-source .venv/bin/activate        # On Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python -m shoplearn --help
-python -m shoplearn train --fee 200 --days 1500 --seed 0 --out checkpoint.json
-python -m shoplearn train --fee 200 --days 1500 --seed 0 --resume checkpoint.json --out checkpoint.json
-python -m shoplearn evaluate checkpoint.json
-python -m shoplearn compare --fee 200 --days 3000 --n-seeds 3
-pytest -v
-### 3. Обновляем `.github/workflows/ci.yml` под актуальные CLI-команды:
-```powershell
-@'
-name: CI
+﻿name: CI
 
 on:
   push:
